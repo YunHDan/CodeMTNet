@@ -131,33 +131,37 @@ def calculate_ssim(img1, img2, crop_border, input_order='HWC', test_y_channel=Fa
     return np.array(ssims).mean()
 
 
-@METRIC_REGISTRY.register()
-def calculate_lpips(img1, img2):
-    loss_fn_alex = lpips.LPIPS(net='alex')
-    img = torch.from_numpy(np.float32(img1))
-    gt = torch.from_numpy(np.float32(img2))
-    img = img.permute(2, 0, 1).unsqueeze(0).cuda()
-    gt = gt.permute(2, 0, 1).unsqueeze(0).cuda()
+_loss_fn_alex = None
 
-    lpips_alex = loss_fn_alex(img, gt)
-    lpips_alex = lpips_alex.detach().cpu().numpy().squeeze()
-
-    return lpips_alex
 
 @METRIC_REGISTRY.register()
-def calculate_lpips_test(img1, img2):
+def calculate_lpips_test(img1, img2, mode='zero_to_one'):
+    """Calculate LPIPS (AlexNet).
+
+    Args:
+        img1 (ndarray): Image with range [0, 255].
+        img2 (ndarray): Image with range [0, 255].
+        mode (str): Input normalization mode.
+            'zero_to_one': Normalize to [0, 1] (default, paper setting).
+            'neg_one_to_one': Normalize to [-1, 1] (official lpips standard).
+    """
+    global _loss_fn_alex
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if _loss_fn_alex is None:
+        _loss_fn_alex = lpips.LPIPS(net='alex').to(device).eval()
 
-    loss_fn_alex = lpips.LPIPS(net='alex').to(device).eval()
-    img = torch.from_numpy(np.ascontiguousarray(img1)).float().permute(2, 0, 1).unsqueeze(0)
-    gt = torch.from_numpy(np.ascontiguousarray(img2)).float().permute(2, 0, 1).unsqueeze(0)
-    img = img.to(device)
-    gt = gt.to(device)
-    img = (img / 127.5) - 1.0
-    gt = (gt / 127.5) - 1.0
+    img = torch.from_numpy(np.ascontiguousarray(img1)).float().permute(2, 0, 1).unsqueeze(0).to(device)
+    gt = torch.from_numpy(np.ascontiguousarray(img2)).float().permute(2, 0, 1).unsqueeze(0).to(device)
+    if mode == 'zero_to_one':
+        img = img / 255.0
+        gt = gt / 255.0
+    elif mode == 'neg_one_to_one':
+        img = (img / 127.5) - 1.0
+        gt = (gt / 127.5) - 1.0
+    else:
+        raise ValueError(f"Unsupported mode: {mode}. Supported modes are 'zero_to_one' and 'neg_one_to_one'.")
+
     with torch.no_grad():
-        lpips_value = loss_fn_alex(img, gt)
+        lpips_value = _loss_fn_alex(img, gt)
 
     return lpips_value.detach().cpu().numpy().squeeze()
-
-
